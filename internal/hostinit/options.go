@@ -9,9 +9,15 @@ import (
 	"github.com/mctxyz/syslogger/internal/journalwire"
 )
 
-// DefaultJournalMaxUse 为 info 分配 2 GiB，其余三组各 1 GiB，默认合计 5 GiB。
+// DefaultJournalMaxUse 为 debug 分配 256 MiB 内存，info、warning、error 分别分配 3、2、1 GiB 磁盘。
 func DefaultJournalMaxUse(group journalwire.Group) string {
+	if group == journalwire.DebugGroup {
+		return "256M"
+	}
 	if group == journalwire.InfoGroup {
+		return "3G"
+	}
+	if group == journalwire.WarningGroup {
 		return "2G"
 	}
 	return "1G"
@@ -19,7 +25,7 @@ func DefaultJournalMaxUse(group journalwire.Group) string {
 
 // Options 由 init 子命令提供四个等级空间的容量。
 type Options struct {
-	// JournalMaxUse 按 journalwire.Group 索引保存各空间的独立容量。
+	// JournalMaxUse 按等级组保存容量，debug 用于内存存储，其余用于持久化存储。
 	JournalMaxUse [journalwire.GroupCount]string
 }
 

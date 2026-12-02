@@ -39,7 +39,7 @@ main() {
                     '--init  额外询问四项容量并执行初始化：重新生成受管 journal 配置，覆盖其中的手动修改，重启四个专用 journald 实例。' \
                     '首次安装默认也只安装程序，需要配置日志接收入口时显式使用 --init，或以 root 运行 mct-syslogger init。' \
                     '支持 Linux amd64/arm64，需要交互终端、curl、GNU tar/coreutils、awk，以及 root 或 sudo。' \
-                    '安装前缀默认 /usr/local；--init 另需 systemd 245+、groupadd 及 init 所需系统工具，创建 root:mct-syslogger、2775 的名称根目录，四空间容量默认 1G/2G/1G/1G。'
+                    '安装前缀默认 /usr/local；--init 另需 systemd 245+、groupadd 及 init 所需系统工具，创建 root:mct-syslogger、2775 的名称根目录，debug 内存容量默认 256M，其余三空间持久化容量默认 3G/2G/1G。'
                 return
                 ;;
             *)
@@ -122,7 +122,7 @@ main() {
             die "发布包中的 $relative 必须是普通文件。"
     done
     candidate="$work_dir/unpacked/$package/mct-syslogger"
-    local -a groups=(debug info warning error) capacities=(1G 2G 1G 1G) probe_args=(init)
+    local -a groups=(debug info warning error) capacities=(256M 3G 2G 1G) storage=(内存 持久化 持久化 持久化) probe_args=(init)
     local index
     for index in "${!groups[@]}"; do
         probe_args+=("--journal-${groups[$index]}-max-use=${capacities[$index]}")
@@ -134,6 +134,8 @@ main() {
     # 初始化帮助声明目录的权限契约，防止脚本先发布时安装旧属主模型的 Release。
     [[ $(<"$work_dir/init-help.txt") == *'root:mct-syslogger'* ]] ||
         die '发布包尚未使用 root:mct-syslogger 共享组权限，请等待配套 Release。'
+    [[ $(<"$work_dir/init-help.txt") == *'Storage=volatile'* ]] ||
+        die '发布包尚未支持 debug 内存存储，请等待配套 Release。'
 
     local prefix target doc_dir status
     while true; do
@@ -149,7 +151,7 @@ main() {
     done
     if [[ "$initialize" == true ]]; then
         for index in "${!groups[@]}"; do
-            prompt "${groups[$index]} journal 持久化容量 [${capacities[$index]}]（正整数字节或 K/M/G/T/P/E）：" "${capacities[$index]}"
+            prompt "${groups[$index]} journal ${storage[$index]}容量 [${capacities[$index]}]（正整数字节或 K/M/G/T/P/E）：" "${capacities[$index]}"
             capacities[$index]=$REPLY
         done
     fi
@@ -160,11 +162,12 @@ main() {
     if [[ "$initialize" == true ]]; then
         printf '名称根目录：root:mct-syslogger，2775；程序组成员由管理员管理。\n'
         for index in "${!groups[@]}"; do
-            printf 'journal %s 容量：%s\n' "${groups[$index]}" "${capacities[$index]}"
+            printf 'journal %s %s容量：%s\n' "${groups[$index]}" "${storage[$index]}" "${capacities[$index]}"
         done
         printf '%s\n' \
             '将更新上述命令和文档，并以 root 运行 init：准备共享组，将根及已有项目目录修正为 root:mct-syslogger，原地修正受管文件权限，重新生成受管配置并重启四个专用 journald 实例。' \
             '受管配置中的手动修改会被覆盖；管理员独立配置保留并参与冲突检查。' \
+            'debug 写入 /run 内存日志，主机重启后丢失；已有 debug 磁盘历史保留。其余三空间继续持久化。' \
             '需要 Linux、systemd 245+ 及 init 所需系统工具；属组、权限和容量规则由 init 校验，程序账户自行加入共享组。' \
             '权限迁移前先停止相关写入进程；清单内容和稳定锁 inode 保留，受管链接/ACL 等异常需人工处理后重试；缩小容量可能清理旧归档。默认系统 journal 保持原样。'
         prompt '确认安装并初始化？[y/N]：' 'n'

@@ -8,7 +8,7 @@
 
 ```sh
 sudo mct-syslogger init
-# 四个空间默认合计 5G，可独立调整其中一项。
+# 默认 debug 内存容量 256 MiB，其余三空间磁盘容量合计 6 GiB，可独立调整其中一项。
 sudo mct-syslogger init --journal-info-max-use 10G
 ```
 

@@ -68,21 +68,21 @@ func TestConfigProgressDistinguishesActualActions(t *testing.T) {
 	var output bytes.Buffer
 	init := testInitializer(&output)
 	path := filepath.Join(t.TempDir(), "journal.conf.d", configName)
-	if err := init.writeJournalConfig(path, journalConfig("5G")); err != nil {
+	if err := init.writeJournalConfig(path, journalConfig(journalwire.DebugGroup, "256M")); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(output.String(), fmt.Sprintf("[创建配置] %q", path)) {
 		t.Fatalf("创建配置没有对应输出: %s", &output)
 	}
 	output.Reset()
-	if err := init.writeJournalConfig(path, journalConfig("10G")); err != nil {
+	if err := init.writeJournalConfig(path, journalConfig(journalwire.DebugGroup, "512M")); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(output.String(), "[创建配置]") || !strings.Contains(output.String(), fmt.Sprintf("[更新配置] %q", path)) {
 		t.Fatalf("更新配置误报为创建: %s", &output)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(data), "SystemMaxUse=10G") {
+	if err != nil || !strings.Contains(string(data), "RuntimeMaxUse=512M") {
 		t.Fatalf("配置未实际更新: %s, %v", data, err)
 	}
 	admin := "[Journal]\nCompress=no\n"
@@ -90,7 +90,7 @@ func TestConfigProgressDistinguishesActualActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	output.Reset()
-	if err := init.writeJournalConfig(path, journalConfig("5G")); err == nil {
+	if err := init.writeJournalConfig(path, journalConfig(journalwire.DebugGroup, "256M")); err == nil {
 		t.Fatal("覆盖了非受管配置")
 	}
 	if strings.Contains(output.String(), "[创建配置]") || strings.Contains(output.String(), "[更新配置]") {

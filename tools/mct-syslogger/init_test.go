@@ -14,16 +14,20 @@ import (
 
 func TestInitOptionsStaySeparate(t *testing.T) {
 	opts, err := parseInitOptions(nil, io.Discard)
-	if err != nil || opts.JournalMaxUse != [journalwire.GroupCount]string{"1G", "2G", "1G", "1G"} {
+	if err != nil || opts.JournalMaxUse != [journalwire.GroupCount]string{"256M", "3G", "2G", "1G"} {
 		t.Fatalf("初始化默认参数错误: %+v %v", opts, err)
 	}
 	opts, err = parseInitOptions([]string{"--journal-info-max-use", "10G"}, io.Discard)
-	if err != nil || opts.JournalMaxUse != [journalwire.GroupCount]string{"1G", "10G", "1G", "1G"} {
+	if err != nil || opts.JournalMaxUse != [journalwire.GroupCount]string{"256M", "10G", "2G", "1G"} {
 		t.Fatalf("容量参数未生效: %+v %v", opts, err)
+	}
+	opts, err = parseInitOptions([]string{"--journal-debug-max-use", "512M"}, io.Discard)
+	if err != nil || opts.JournalMaxUse != [journalwire.GroupCount]string{"512M", "3G", "2G", "1G"} {
+		t.Fatalf("debug 内存容量参数未生效: %+v %v", opts, err)
 	}
 	for _, args := range [][]string{{"--colour"}, {"--colour=false"}} {
 		opts, err := parseInitOptions(args, io.Discard)
-		if err != nil || opts.JournalMaxUse != [journalwire.GroupCount]string{"1G", "2G", "1G", "1G"} {
+		if err != nil || opts.JournalMaxUse != [journalwire.GroupCount]string{"256M", "3G", "2G", "1G"} {
 			t.Fatalf("初始化的颜色修饰项影响了配置：%v %+v %v", args, opts, err)
 		}
 	}

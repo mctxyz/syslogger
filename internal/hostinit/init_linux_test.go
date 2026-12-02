@@ -172,34 +172,42 @@ func TestCatalogRepairsExistingPermissionDrift(t *testing.T) {
 }
 
 func TestJournalConfigOwnershipAndOverrides(t *testing.T) {
-	directory := filepath.Join(t.TempDir(), "journal.conf.d")
-	path := filepath.Join(directory, configName)
-	for _, capacity := range []string{"5G", "5G", "10G"} {
-		if err := testInitializer(io.Discard).writeJournalConfig(path, journalConfig(capacity)); err != nil {
-			t.Fatal(err)
-		}
-		data, err := os.ReadFile(filepath.Join(directory, configName))
-		if err != nil || strings.Contains(string(data), "RuntimeMaxUse") {
-			t.Fatalf("不应配置 /run 容量: %s %v", data, err)
-		}
-		sources := []configSource{{path, string(data)}}
-		if err := checkJournalConfig(sources, journalSettings(capacity), journalwire.DebugGroup); err != nil {
-			t.Fatal(err)
-		}
-		for _, override := range []string{"SystemMaxUse=1G", "Compress=no", "Storage=volatile", "ForwardToSyslog=yes"} {
-			conflict := append(sources, configSource{filepath.Join(directory, "90-admin.conf"), "[Journal]\n" + override + "\n"})
-			if err := checkJournalConfig(conflict, journalSettings(capacity), journalwire.DebugGroup); err == nil || !strings.Contains(err.Error(), "90-admin.conf") {
-				t.Fatalf("管理员高优先级配置没有明确报错: %s %v", override, err)
+	for group := journalwire.DebugGroup; group < journalwire.GroupCount; group++ {
+		t.Run(group.Name(), func(t *testing.T) {
+			directory := filepath.Join(t.TempDir(), "journal.conf.d")
+			path := filepath.Join(directory, configName)
+			storage, capacityKey, conflictingStorage := "persistent", "SystemMaxUse", "volatile"
+			if group == journalwire.DebugGroup {
+				storage, capacityKey, conflictingStorage = "volatile", "RuntimeMaxUse", "persistent"
 			}
-		}
+			for _, capacity := range []string{"256M", "256M", "512M"} {
+				if err := testInitializer(io.Discard).writeJournalConfig(path, journalConfig(group, capacity)); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(path)
+				if err != nil || !strings.Contains(string(data), "Storage="+storage+"\n") || !strings.Contains(string(data), capacityKey+"="+capacity+"\n") {
+					t.Fatalf("存储模式或容量不符: %s %v", data, err)
+				}
+				sources := []configSource{{path, string(data)}}
+				if err := checkJournalConfig(sources, journalSettings(group, capacity), group); err != nil {
+					t.Fatal(err)
+				}
+				for _, override := range []string{capacityKey + "=1G", "Compress=no", "Storage=" + conflictingStorage, "ForwardToSyslog=yes"} {
+					conflict := append(sources, configSource{filepath.Join(directory, "90-admin.conf"), "[Journal]\n" + override + "\n"})
+					if err := checkJournalConfig(conflict, journalSettings(group, capacity), group); err == nil || !strings.Contains(err.Error(), "90-admin.conf") {
+						t.Fatalf("管理员高优先级配置没有明确报错: %s %v", override, err)
+					}
+				}
+			}
+			if err := os.WriteFile(path, []byte("[Journal]\nCompress=no\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err := testInitializer(io.Discard).writeJournalConfig(path, journalConfig(group, "256M")); err == nil {
+				t.Fatal("覆盖了同名非受管配置")
+			}
+		})
 	}
-	if err := os.WriteFile(filepath.Join(directory, configName), []byte("[Journal]\nCompress=no\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := testInitializer(io.Discard).writeJournalConfig(path, journalConfig("5G")); err == nil {
-		t.Fatal("覆盖了同名非受管配置")
-	}
-	if !sameSetting("SystemMaxUse", "5120M", "5G") || !sameSetting("Compress", "true", "yes") {
+	if !sameSetting("SystemMaxUse", "5120M", "5G") || !sameSetting("RuntimeMaxUse", "262144K", "256M") || !sameSetting("Compress", "true", "yes") {
 		t.Fatal("等价设置被错误判定为冲突")
 	}
 }
@@ -209,7 +217,7 @@ func TestPrivateConfigDirectoryIsPreserved(t *testing.T) {
 	if err := os.Chmod(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := testInitializer(io.Discard).writeJournalConfig(filepath.Join(directory, configName), journalConfig("5G")); err != nil {
+	if err := testInitializer(io.Discard).writeJournalConfig(filepath.Join(directory, configName), journalConfig(journalwire.DebugGroup, "256M")); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(directory)
@@ -260,7 +268,7 @@ func TestSystemdOfflineConfiguration(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(directory), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := testInitializer(io.Discard).writeJournalConfig(filepath.Join(directory, configName), journalConfig("5G")); err != nil {
+	if err := testInitializer(io.Discard).writeJournalConfig(filepath.Join(directory, configName), journalConfig(journalwire.DebugGroup, "256M")); err != nil {
 		t.Fatal(err)
 	}
 	merged, err := testInitializer(io.Discard).command("systemd-analyze", "--root="+root, "--no-pager", "cat-config", base)
@@ -271,11 +279,11 @@ func TestSystemdOfflineConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkJournalConfig(sources, journalSettings("5G"), journalwire.DebugGroup); err != nil || !strings.Contains(merged, configName) {
+	if err := checkJournalConfig(sources, journalSettings(journalwire.DebugGroup, "256M"), journalwire.DebugGroup); err != nil || !strings.Contains(merged, configName) {
 		t.Fatalf("真实 systemd 离线配置合并不兼容: %v\n%s", err, merged)
 	}
 	conflict := filepath.Join(directory, "90-admin.conf")
-	if err := os.WriteFile(conflict, []byte("[Journal]\nSystemMaxUse=1G\n"), 0644); err != nil {
+	if err := os.WriteFile(conflict, []byte("[Journal]\nRuntimeMaxUse=1G\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	merged, err = testInitializer(io.Discard).command("systemd-analyze", "--root="+root, "--no-pager", "cat-config", base)
@@ -286,7 +294,7 @@ func TestSystemdOfflineConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkJournalConfig(sources, journalSettings("5G"), journalwire.DebugGroup); err == nil || !strings.Contains(err.Error(), "90-admin.conf") || !strings.Contains(merged, "90-admin.conf") {
+	if err := checkJournalConfig(sources, journalSettings(journalwire.DebugGroup, "256M"), journalwire.DebugGroup); err == nil || !strings.Contains(err.Error(), "90-admin.conf") || !strings.Contains(merged, "90-admin.conf") {
 		t.Fatalf("真实 systemd 优先级覆盖未报告: %v", err)
 	}
 }

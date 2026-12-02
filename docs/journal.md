@@ -4,14 +4,16 @@
 
 SDK 按真实日志等级将每条结构化记录交给一个专用 journal 命名空间。四个空间由独立的 journald 实例管理，各自拥有日志文件、容量及轮转策略：
 
-| namespace | 等级 | init 容量参数 | 默认值 |
-| --- | --- | --- | --- |
-| `mct-syslogger-debug` | debug | `--journal-debug-max-use` | `1G` |
-| `mct-syslogger-info` | info、notice | `--journal-info-max-use` | `2G` |
-| `mct-syslogger-warning` | warning | `--journal-warning-max-use` | `1G` |
-| `mct-syslogger-error` | error、critical、alert、emergency | `--journal-error-max-use` | `1G` |
+| namespace | 等级 | 存储 | init 容量参数 | 默认值 |
+| --- | --- | --- | --- | --- |
+| `mct-syslogger-debug` | debug | 内存 | `--journal-debug-max-use` | `256M` |
+| `mct-syslogger-info` | info、notice | 持久化 | `--journal-info-max-use` | `3G` |
+| `mct-syslogger-warning` | warning | 持久化 | `--journal-warning-max-use` | `2G` |
+| `mct-syslogger-error` | error、critical、alert、emergency | 持久化 | `--journal-error-max-use` | `1G` |
 
-原生 socket 为 `/run/systemd/journal.<namespace>/socket`，持久化数据通常位于 `/var/log/journal/<machine-id>.<namespace>/`；内存存储使用 `/run/log/journal/` 下对应目录。各组内的项目、实例和组件共享容量。四组默认合计 5 GiB，仍共享底层磁盘、CPU、IO 和可用空间；CLI 保留原身份、等级和 journal 原生索引。
+原生 socket 为 `/run/systemd/journal.<namespace>/socket`。debug 使用 `/run/log/journal/<machine-id>.mct-syslogger-debug/` 下的内存日志；其余三组的持久化数据通常位于 `/var/log/journal/<machine-id>.<namespace>/`。各组内的项目、实例和组件共享容量，默认内存容量 256 MiB、磁盘容量合计 6 GiB，仍共享底层内存、磁盘、CPU、IO 和可用空间；CLI 保留原身份、等级和 journal 原生索引。
+
+内存日志由 journald 统一接收和轮转，业务程序重启后仍可查询，主机重启后丢失。容量和实际写入量决定保留窗口，不保证固定时长。`/run` 应挂载为 tmpfs；磁盘 swap、外部转发或采集器仍可能产生磁盘写入。需要长期追查的事件应记录为 info 或更高等级，排障现场可在轮转前导出需要的 debug 记录。
 
 标准库 `log` 是独立故障诊断及无效组件句柄的兜底通道，保留宿主程序配置，默认写入 stderr；被 systemd 等宿主收集后仍可能出现在默认系统日志中。常规结构化日志通过专用入口发送，专用入口不可用时不会自动改投默认 journal 或系统 syslog。
 
@@ -23,9 +25,9 @@ SDK 按真实日志等级将每条结构化记录交给一个专用 journal 命�
 sudo mct-syslogger init
 # 可独立设置四项；省略的项目使用各自默认值。
 sudo mct-syslogger init \
-  --journal-debug-max-use 1G \
-  --journal-info-max-use 2G \
-  --journal-warning-max-use 1G \
+  --journal-debug-max-use 256M \
+  --journal-info-max-use 3G \
+  --journal-warning-max-use 2G \
   --journal-error-max-use 1G
 mct-syslogger init --help
 ```
@@ -57,7 +59,7 @@ SDK 按接收活动创建项目目录、清单和稳定锁，通过 setgid 继�
 ```text
 [开始初始化] 目录所有者=root 写入组="mct-syslogger"
 [执行命令] "/usr/bin/systemd-analyze" 参数=["--version"]
-[等级空间] namespace="mct-syslogger-debug" 持久化容量="1G"
+[等级空间] namespace="mct-syslogger-debug" 容量="256M"
 [检查写入组] "mct-syslogger" GID=2200
 [创建目录] "/var/lib/mct-syslogger"
 [设置目录属主] "/var/lib/mct-syslogger" UID=0 GID=2200
@@ -74,8 +76,8 @@ systemd 248+ 时，每组管理 `/etc/systemd/journald@<namespace>.conf.d/60-mct
 
 ```ini
 [Journal]
-Storage=persistent
-SystemMaxUse=1G
+Storage=volatile
+RuntimeMaxUse=256M
 Compress=yes
 ForwardToSyslog=no
 ForwardToKMsg=no
@@ -83,7 +85,9 @@ ForwardToConsole=no
 ForwardToWall=no
 ```
 
-四项容量均接受正整数字节及 `K/M/G/T/P/E` 单位，按 1024 进制计量。`RuntimeMaxUse` 保持系统现有配置。原生透明压缩以数据对象为单位，查询自动解压；容量包含索引、元数据和压缩后数据，按归档文件轮转清理，不是逐字节硬配额。四个转发选项将日志流保留在对应实例；另有 `ForwardToSocket` 或采集器时，管理员需核对下游目标。
+debug 的容量参数控制 `RuntimeMaxUse`；其余三组使用 `Storage=persistent`，容量参数控制 `SystemMaxUse`，其 `RuntimeMaxUse` 保持系统现有配置。四项容量均接受正整数字节及 `K/M/G/T/P/E` 单位，按 1024 进制计量。原生透明压缩以数据对象为单位，查询自动解压；容量包含索引、元数据和压缩后数据，按归档文件轮转清理，不是逐字节硬配额，也不限制 journald 的全部进程内存。四个转发选项将日志流保留在对应实例；另有 `ForwardToSocket` 或采集器时，管理员需核对下游目标。
+
+更新命令工具后，由管理员执行新版 `mct-syslogger init` 应用存储策略。SDK 继续向相同的专用 socket 发送，业务程序无需为存储策略重新编译。已有 debug 磁盘历史保留，仍可能出现在查询结果中，且不计入新的内存容量；需要释放空间时由管理员核对后处理。命名空间服务模板的 `LogsDirectory=` 仍可能创建 `/var/log/journal/` 下的目录，目录存在不代表新日志写入磁盘。
 
 分组由 SDK 路由完成，init 不写入 `MaxLevelStore`。未配置时使用 journald 默认 debug；显式设置须允许该组完整等级，debug/info/warning/error 的最大 severity 分别为 7/6/4/3。有效阈值过严、空赋值或无法确认的值会报告来源并失败，避免静默丢弃日志。其他限流及留存设置继续沿用主机配置。
 
@@ -109,6 +113,9 @@ sudo systemctl restart systemd-journald@mct-syslogger-warning.service
 ```sh
 systemctl status systemd-journald@mct-syslogger-warning.socket
 sudo journalctl --namespace=mct-syslogger-warning --disk-usage
+# debug 的新日志文件位于 /run；检查其挂载及当前用量。
+findmnt -T /run/log/journal
+sudo journalctl --namespace=mct-syslogger-debug --disk-usage
 ```
 
 业务使用默认 `Config` 日志出口即可，保持 `SyslogSocketPath` 为空。SDK 直接连接专用 socket，业务服务的 stdout／stderr 仍由原宿主管理；无需给整个业务服务设置 `LogNamespace=`。若业务要求启动时入口已经就绪，可在其 systemd 服务的 `[Unit]` 中添加：

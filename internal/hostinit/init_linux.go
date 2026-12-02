@@ -39,7 +39,7 @@ func Run(ctx context.Context, opts Options, output io.Writer) error {
 		return err
 	}
 	for group := journalwire.DebugGroup; group < journalwire.GroupCount; group++ {
-		init.logger.Printf("[等级空间] namespace=%q 持久化容量=%q", group.Namespace(), opts.JournalMaxUse[group])
+		init.logger.Printf("[等级空间] namespace=%q 容量=%q", group.Namespace(), opts.JournalMaxUse[group])
 		for _, suffix := range []string{"socket", "service"} {
 			unit := "systemd-journald@" + group.Namespace() + "." + suffix
 			state, err := init.command("systemctl", "show", "--property=LoadState", "--value", unit)
@@ -63,7 +63,7 @@ func Run(ctx context.Context, opts Options, output io.Writer) error {
 			return fmt.Errorf("准备专用 journal %s: %w", group.Namespace(), err)
 		}
 	}
-	if _, err := fmt.Fprintf(output, "初始化完成：目录 %s，所有者 root:%s（UID=0 GID=%d）；四空间持久化与压缩开启。\n", catalog.Root, catalog.Group, gid); err != nil {
+	if _, err := fmt.Fprintf(output, "初始化完成：目录 %s，所有者 root:%s（UID=0 GID=%d）；debug 使用内存存储，其余三空间持久化，四空间压缩开启。\n", catalog.Root, catalog.Group, gid); err != nil {
 		return err
 	}
 	for group := journalwire.DebugGroup; group < journalwire.GroupCount; group++ {

@@ -44,7 +44,7 @@ bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/mctxyz/syslogg
 
 [安装脚本](https://github.com/mctxyz/syslogger/blob/main/tools/install/install.sh) 自动识别 amd64／arm64，解析最新 Release 的固定 tag，下载对应压缩包并校验 `SHA256SUMS`。默认只询问安装前缀，确认后安装或更新命令及配套文档，保留日志配置、名称目录和 journald 服务状态；首次安装也是如此。
 
-两种模式在安装写入前都只读检查四项容量参数及初始化帮助中的 `root:mct-syslogger` 组权限契约；探针仅解析参数和显示帮助，不执行主机初始化。接口不符时停止，保留原有安装。行为更新以配套 Release 为准，参数检查不替代版本配套。
+两种模式在安装写入前都只读检查四项容量参数、初始化帮助中的 `root:mct-syslogger` 组权限契约及 debug 的 `Storage=volatile` 能力声明；探针仅解析参数和显示帮助，不执行主机初始化。接口不符时停止，保留原有安装。行为更新以配套 Release 为准，参数检查不替代版本配套。
 
 需要同时配置日志接收入口时，显式传入 `--init`：
 
@@ -57,9 +57,9 @@ bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/mctxyz/syslogg
 | 参数 | 模式 | 默认值与用途 |
 | --- | --- | --- |
 | 安装前缀 | 两种模式 | `/usr/local`；命令安装到 `bin/mct-syslogger`，使用说明、许可和部署文档安装到 `share/doc/mct-syslogger/` |
-| debug 持久化容量 | `--init` | `1G`，传给 `--journal-debug-max-use` |
-| info/notice 持久化容量 | `--init` | `2G`，传给 `--journal-info-max-use` |
-| warning 持久化容量 | `--init` | `1G`，传给 `--journal-warning-max-use` |
+| debug 内存容量 | `--init` | `256M`，传给 `--journal-debug-max-use` |
+| info/notice 持久化容量 | `--init` | `3G`，传给 `--journal-info-max-use` |
+| warning 持久化容量 | `--init` | `2G`，传给 `--journal-warning-max-use` |
 | error 及以上持久化容量 | `--init` | `1G`，传给 `--journal-error-max-use` |
 
 默认模式显示版本和安装路径，确认后仅写入命令及文档。`--init` 模式另行显示根目录属主/属组、四项容量及初始化影响，确认后安装并执行带四容量参数的 `mct-syslogger init`；容量接受正整数字节或 `K/M/G/T/P/E` 单位。普通用户仅在安装写入及显式初始化时通过 `sudo` 提权，root 可直接运行；无需对整个下载管道使用 `sudo`。可先下载并审阅脚本，再用 `bash install.sh --help` 查看说明。
@@ -147,8 +147,8 @@ sudo usermod -aG systemd-journal username
 ```sh
 sudo mct-syslogger init
 sudo mct-syslogger init \
-  --journal-debug-max-use 1G --journal-info-max-use 2G \
-  --journal-warning-max-use 1G --journal-error-max-use 1G
+  --journal-debug-max-use 256M --journal-info-max-use 3G \
+  --journal-warning-max-use 2G --journal-error-max-use 1G
 mct-syslogger init --help
 ```
 
@@ -162,7 +162,9 @@ sudo usermod -aG mct-syslogger username
 
 将 `username` 替换为实际程序账户，重启对应程序刷新组身份；交互账户重新登录。此组用于名称目录写入；前文的 `systemd-journal` 组用于读取 journal，授权范围不同。组内程序共同维护整棵名称目录，不提供项目间写隔离。权限迁移前停相关写入程序，符号链接、特殊类型、多重硬链接或 ACL 等受管异常交管理员处理，失败保留已完成步骤，可修正后重跑；无关项及临时项不动。旧目录自动权限迁移、稳定锁保护和并发发布规则见[名称目录权限](../docs/catalog.md#权限与故障处理)。
 
-四项参数分别控制 `mct-syslogger-debug/info/warning/error` 的持久化占用，notice 归 info，默认合计 5 GiB。配置开启原生透明压缩，查询自动解压，容量统计包含索引、元数据和压缩数据；`/run` 临时日志容量沿用系统现有配置。每次执行按本次参数应用配置并重启四个专用实例；省略某项使用其默认值，缩容可能触发对应空间清理旧归档，容量并非严格硬配额。SDK 负责路由，init 只检查 `MaxLevelStore` 不会过滤目标组日志，不生成该设置。
+四项参数分别控制 `mct-syslogger-debug/info/warning/error` 的容量，notice 归 info。debug 使用 `Storage=volatile` 和 `RuntimeMaxUse`，默认内存容量 256 MiB；其余三组使用 `Storage=persistent` 和 `SystemMaxUse`，默认磁盘容量合计 6 GiB，其 `/run` 临时容量沿用系统现有配置。四空间开启原生透明压缩，查询自动解压，容量统计包含索引、元数据和压缩数据。每次执行按本次参数应用配置并重启四个专用实例；省略某项使用其默认值，缩容可能触发对应空间清理旧归档，容量并非严格硬配额。SDK 负责路由，init 只检查 `MaxLevelStore` 不会过滤目标组日志，不生成该设置。
+
+debug 日志由 journald 在 `/run/log/journal/` 下轮转，容量和写入量决定可查询窗口，业务程序重启后仍可查询，主机重启后丢失。内存存储依赖 `/run` 的 tmpfs，磁盘 swap 或外部采集器仍可能产生磁盘写入。已有 debug 磁盘历史保留，可继续查询，容量由管理员单独管理。部署边界与存储核对见[专用 journal 配置](../docs/journal.md#配置与应用)。
 
 SDK、CLI 和主机入口使用配套版本。重复初始化复用已有对象并按需修正受管权限，数据和锁 inode、管理员独立配置及默认系统 journal 保持原样；高优先级配置覆盖受管设置时报告真实来源并失败。245–247 使用受管命名空间主文件，248+ 使用受管 drop-in；历史日志入口配置由管理员手动处理。systemd 配置继续由 root 管理，日志读取权限仍单独管理。配置路径与应用步骤见[部署说明](../docs/journal.md)。
 

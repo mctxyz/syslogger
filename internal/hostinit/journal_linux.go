@@ -16,20 +16,26 @@ import (
 const configMarker = "# 由 mct-syslogger init 管理。\n"
 const configName = "60-mct-syslogger-init.conf"
 
-func journalSettings(maxUse string) map[string]string {
-	return map[string]string{
-		"Storage":          "persistent",
-		"SystemMaxUse":     maxUse,
+func journalSettings(group journalwire.Group, maxUse string) map[string]string {
+	settings := map[string]string{
 		"Compress":         "yes",
 		"ForwardToSyslog":  "no",
 		"ForwardToKMsg":    "no",
 		"ForwardToConsole": "no",
 		"ForwardToWall":    "no",
 	}
+	if group == journalwire.DebugGroup {
+		settings["Storage"] = "volatile"
+		settings["RuntimeMaxUse"] = maxUse
+	} else {
+		settings["Storage"] = "persistent"
+		settings["SystemMaxUse"] = maxUse
+	}
+	return settings
 }
 
-func journalConfig(maxUse string) string {
-	settings := journalSettings(maxUse)
+func journalConfig(group journalwire.Group, maxUse string) string {
+	settings := journalSettings(group, maxUse)
 	keys := make([]string, 0, len(settings))
 	for key := range settings {
 		keys = append(keys, key)
@@ -132,7 +138,7 @@ func (init *initializer) prepareJournal(group journalwire.Group, maxUse string, 
 		target = filepath.Join(target+".d", configName)
 	}
 	init.logger.Printf("[配置路径] systemd=%d 使用 %q", version, target)
-	if err := init.writeJournalConfig(target, journalConfig(maxUse)); err != nil {
+	if err := init.writeJournalConfig(target, journalConfig(group, maxUse)); err != nil {
 		return err
 	}
 	sources, err := journalConfigSources([]string{"/etc/systemd", "/run/systemd", "/usr/local/lib/systemd", "/usr/lib/systemd", "/lib/systemd"}, version, group)
@@ -142,7 +148,7 @@ func (init *initializer) prepareJournal(group journalwire.Group, maxUse string, 
 	for _, source := range sources {
 		init.logger.Printf("[读取配置] %q", source.path)
 	}
-	if err := checkJournalConfig(sources, journalSettings(maxUse), group); err != nil {
+	if err := checkJournalConfig(sources, journalSettings(group, maxUse), group); err != nil {
 		return err
 	}
 	return init.activateJournal(group)
@@ -179,7 +185,7 @@ func (init *initializer) activateJournal(group journalwire.Group) error {
 }
 
 func sameSetting(key, actual, expected string) bool {
-	if key == "SystemMaxUse" {
+	if key == "SystemMaxUse" || key == "RuntimeMaxUse" {
 		a, errA := sizeBytes(actual)
 		b, errB := sizeBytes(expected)
 		return errA == nil && errB == nil && a == b

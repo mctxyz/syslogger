@@ -23,7 +23,9 @@ bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/mctxyz/syslogg
 bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/mctxyz/syslogger/main/tools/install/install.sh | bash -s -- --init'
 ```
 
-该模式另需 systemd 245+、`groupadd` 及初始化系统工具，并询问四个 journal 空间的持久化容量，依次默认 `1G/2G/1G/1G`。`--init` 会重新生成受管 journal 配置，覆盖其中的手动修改，并重启四个专用 journald 实例；管理员独立配置保留并参与冲突检查。
+该模式另需 systemd 245+、`groupadd` 及初始化系统工具，并询问四个 journal 空间的容量：debug 使用内存存储，默认 `256M`；info/notice、warning、error 及以上使用持久化存储，默认 `3G/2G/1G`。`--init` 会重新生成受管 journal 配置，覆盖其中的手动修改，并重启四个专用 journald 实例；管理员独立配置保留并参与冲突检查。
+
+debug 的容量由 journald 在 `/run/log/journal/` 下管理，业务程序重启后仍可查询，主机重启后丢失；已有磁盘历史保留。内存存储依赖 `/run` 的 tmpfs，磁盘 swap 或外部采集器仍可能产生磁盘写入。各等级的 SDK 发送和 CLI 查询方式一致，详见[部署说明](docs/journal.md)。
 
 初始化准备 `mct-syslogger` 共享组，创建或修正 `root:mct-syslogger`、`2775` 的名称根目录及已有受管项目目录，并重启四个专用 journald 实例。各程序可以使用独立账户，由管理员将其加入共享组并重启程序刷新组身份；SDK 新项目目录为 `2775`，初始保留创建者 UID，后续 init 可统一为 root。清单及锁为 `0664`，保留原 UID 和内容，通过属组协作维护。
 

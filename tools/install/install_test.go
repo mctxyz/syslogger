@@ -29,6 +29,9 @@ if [[ "$1" == init && "${!#}" == --help ]]; then
     if [[ "$MOCK_GROUP_OWNER" == 1 ]]; then
         printf '名称根目录 root:mct-syslogger，2775\n'
     fi
+    if [[ "$MOCK_DEBUG_VOLATILE" == 1 ]]; then
+        printf 'debug 使用 Storage=volatile\n'
+    fi
     exit "$MOCK_HELP_STATUS"
 fi
 printf '%s\0' "$@" > "$MOCK_LOG/init"
@@ -111,18 +114,19 @@ func newFixture(t *testing.T) *installerFixture {
 		log:    filepath.Join(directory, "log"),
 		bin:    filepath.Join(directory, "bin"),
 		settings: map[string]string{
-			"MOCK_OS":            "Linux",
-			"MOCK_ARCH":          "x86_64",
-			"MOCK_UID":           "1000",
-			"MOCK_RELEASE_URL":   "https://github.com/mctxyz/syslogger/releases/tag/test-release",
-			"MOCK_HELP_STATUS":   "0",
-			"MOCK_FOUR_GROUPS":   "1",
-			"MOCK_GROUP_OWNER":   "1",
-			"MOCK_INIT_STATUS":   "0",
-			"MOCK_DOWNLOAD_FAIL": "0",
-			"MOCK_SUDO_FAIL":     "0",
-			"MOCK_INSTALL_FAIL":  "",
-			"MOCK_SIGNAL":        "",
+			"MOCK_OS":             "Linux",
+			"MOCK_ARCH":           "x86_64",
+			"MOCK_UID":            "1000",
+			"MOCK_RELEASE_URL":    "https://github.com/mctxyz/syslogger/releases/tag/test-release",
+			"MOCK_HELP_STATUS":    "0",
+			"MOCK_FOUR_GROUPS":    "1",
+			"MOCK_GROUP_OWNER":    "1",
+			"MOCK_DEBUG_VOLATILE": "1",
+			"MOCK_INIT_STATUS":    "0",
+			"MOCK_DOWNLOAD_FAIL":  "0",
+			"MOCK_SUDO_FAIL":      "0",
+			"MOCK_INSTALL_FAIL":   "",
+			"MOCK_SIGNAL":         "",
 		},
 	}
 	for _, path := range []string{f.assets, f.work, f.log, f.bin} {
@@ -407,10 +411,10 @@ func TestInstallerInstallsAndInitializes(t *testing.T) {
 			}
 			capacity := test.capacity
 			if capacity == "" {
-				capacity = "1G"
+				capacity = "256M"
 			}
 			got := strings.Split(strings.TrimSuffix(readLog(t, filepath.Join(f.log, "init")), "\x00"), "\x00")
-			want := []string{"init", "--journal-debug-max-use=" + capacity, "--journal-info-max-use=2G", "--journal-warning-max-use=1G", "--journal-error-max-use=1G"}
+			want := []string{"init", "--journal-debug-max-use=" + capacity, "--journal-info-max-use=3G", "--journal-warning-max-use=2G", "--journal-error-max-use=1G"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("初始化参数不符: got=%q want=%q", got, want)
 			}
@@ -423,7 +427,7 @@ func TestInstallerInstallsAndInitializes(t *testing.T) {
 }
 
 func TestInstallerStopsBeforeSystemChanges(t *testing.T) {
-	for _, name := range []string{"cancel", "cancel-init", "cancel-default-prefix", "no-tty", "eof", "unsupported-os", "unsupported-arch", "download", "bad-digest", "missing-digest", "duplicate-digest", "old-release", "single-space-release", "legacy-ownership-release", "legacy-ownership-init-release", "symlink", "release-url", "term", "interrupt"} {
+	for _, name := range []string{"cancel", "cancel-init", "cancel-default-prefix", "no-tty", "eof", "unsupported-os", "unsupported-arch", "download", "bad-digest", "missing-digest", "duplicate-digest", "old-release", "single-space-release", "legacy-ownership-release", "legacy-ownership-init-release", "persistent-debug-release", "persistent-debug-init-release", "symlink", "release-url", "term", "interrupt"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			input, tty := f.input("y"), true
@@ -465,6 +469,11 @@ func TestInstallerStopsBeforeSystemChanges(t *testing.T) {
 			case "legacy-ownership-release", "legacy-ownership-init-release":
 				f.settings["MOCK_GROUP_OWNER"] = "0"
 				if name == "legacy-ownership-init-release" {
+					args = []string{"--init"}
+				}
+			case "persistent-debug-release", "persistent-debug-init-release":
+				f.settings["MOCK_DEBUG_VOLATILE"] = "0"
+				if name == "persistent-debug-init-release" {
 					args = []string{"--init"}
 				}
 			case "symlink":
@@ -543,7 +552,7 @@ func TestInstallerInputAndInitFailure(t *testing.T) {
 	if status != 42 {
 		t.Fatalf("init 失败状态丢失: %d\n%s", status, output)
 	}
-	want := "init\x00--journal-debug-max-use=" + capacity + "\x00--journal-info-max-use=2G\x00--journal-warning-max-use=1G\x00--journal-error-max-use=1G\x00"
+	want := "init\x00--journal-debug-max-use=" + capacity + "\x00--journal-info-max-use=3G\x00--journal-warning-max-use=2G\x00--journal-error-max-use=1G\x00"
 	if got := readLog(t, filepath.Join(f.log, "init")); got != want {
 		t.Fatalf("输入被执行或参数被拆分: %q", got)
 	}
