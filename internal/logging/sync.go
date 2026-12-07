@@ -23,6 +23,7 @@ func (q *Queue) SendSync(ctx context.Context, entry *Entry) error {
 	// 接收截止后不再 Add；协调任务在四组退出后等待这些调用完成。
 	q.syncSending.Add(1)
 	q.pending.Add(1)
+	q.totals.increment(entry.Severity)
 	q.recordActivity()
 	q.mu.Unlock()
 	defer q.syncSending.Done()

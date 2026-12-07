@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mctxyz/syslogger/internal/diagnostic"
+	"github.com/mctxyz/syslogger/internal/logging"
 	"github.com/mctxyz/syslogger/internal/record"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/common/expfmt"
@@ -20,7 +21,10 @@ var metricDefinitions = [...]struct {
 	{"syslogger_component_timestamp_seconds", "当前健康记录的汇报时间，单位为 Unix 秒，尚无汇报时为 0。"},
 	{"syslogger_component_log_rejected_total", "接收前拒收的日志调用累计次数。"},
 	{"syslogger_component_log_send_failures_total", "异步及同步发送失败的日志条目累计数。"},
+	{"syslogger_component_logs_total", "已保存的组件各等级日志成功接收累计数量，跨进程重启延续。"},
 }
+
+const logTotalsMetricIndex = 4
 
 // componentSnapshot 是一次采集读取的组件健康事实及日志计数。
 type componentSnapshot struct {
@@ -32,6 +36,8 @@ type componentSnapshot struct {
 	HasLogs       bool
 	Rejected      uint64
 	SendFailures  uint64
+	LogTotals     logging.Totals
+	TotalsReady   bool
 }
 
 // Registry 返回实际使用的注册表，业务可向其中注册官方 Collector 或交给 promhttp 使用。
@@ -40,7 +46,7 @@ func (m *Manager) Registry() *prometheus.Registry {
 	return m.registry
 }
 
-// Describe 提供四组内置指标的稳定描述符，项目和实例身份通过常量标签关联。
+// Describe 提供内置指标的稳定描述符，项目和实例身份通过常量标签关联。
 func (m *Manager) Describe(ch chan<- *prometheus.Desc) {
 	for _, desc := range m.metricDescs {
 		ch <- desc
@@ -75,11 +81,20 @@ func (m *Manager) Collect(ch chan<- prometheus.Metric) {
 				)
 			}
 		}
+		if component.TotalsReady {
+			for severity, value := range component.LogTotals.Values() {
+				ch <- prometheus.MustNewConstMetric(
+					m.metricDescs[logTotalsMetricIndex], prometheus.CounterValue, float64(value),
+					component.Name, logging.Level(severity).String(),
+				)
+			}
+		}
 	}
 }
 
 // snapshot 复制各组件的完整健康记录，指标输出及业务 Collector 在所有内部锁外执行。
 func (m *Manager) snapshot() []componentSnapshot {
+	totals := m.savedLogTotals()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	at := m.closedAt
@@ -87,12 +102,18 @@ func (m *Manager) snapshot() []componentSnapshot {
 		at = time.Now()
 	}
 	var result []componentSnapshot
-	if m.diagnostic != nil {
-		result = append(result, componentSnapshot{
-			Name:          diagnostic.ComponentName,
-			Health:        map[HealthName]record.Record{overallHealthName: m.diagnostic.Current},
-			HealthMetrics: true,
-		})
+	managerTotals, hasManagerTotals := totals[diagnostic.ComponentName]
+	if m.diagnostic != nil || m.startupLogs != nil || hasManagerTotals {
+		item := componentSnapshot{
+			Name:        diagnostic.ComponentName,
+			LogTotals:   managerTotals,
+			TotalsReady: totals != nil && (m.startupLogs != nil || hasManagerTotals),
+		}
+		if m.diagnostic != nil {
+			item.Health = map[HealthName]record.Record{overallHealthName: m.diagnostic.Current}
+			item.HealthMetrics = true
+		}
+		result = append(result, item)
 	}
 	for _, component := range m.components {
 		component.mu.RLock()
@@ -106,6 +127,8 @@ func (m *Manager) snapshot() []componentSnapshot {
 			Health:        health,
 			HealthMetrics: component.enableHealthMetrics,
 			HasLogs:       true,
+			LogTotals:     totals[component.name],
+			TotalsReady:   totals != nil,
 		}
 		component.mu.RUnlock()
 		item.Rejected, item.SendFailures = component.logs.Counts()

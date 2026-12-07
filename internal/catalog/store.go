@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/mctxyz/syslogger/internal/logging"
 )
 
 // write 在项目文件锁内原子替换实例清单，临时文件与目标位于同一目录。
@@ -96,7 +98,6 @@ func readInstance(path string) (Instance, error) {
 	}
 	var instance Instance
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&instance); err != nil {
 		return Instance{}, fmt.Errorf("读取日志目录 %s: %w", path, err)
 	}
@@ -109,6 +110,41 @@ func readInstance(path string) (Instance, error) {
 	}
 	if instance.Project == "" || instance.InstanceID == "" {
 		return Instance{}, fmt.Errorf("日志目录 %s 缺少项目或实例身份", path)
+	}
+	return instance, nil
+}
+
+// LoadLogTotals 读取所属实例的累计基线；尚未建立记录时返回空基线。
+func (s Store) LoadLogTotals(project, instanceID string) (map[string]logging.Totals, error) {
+	if err := s.CheckRoot(); err != nil {
+		return nil, err
+	}
+	instance, err := s.readOwnedInstance(project, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	if instance.LogTotals == nil {
+		instance.LogTotals = make(map[string]logging.Totals)
+	}
+	return instance.LogTotals, nil
+}
+
+// readOwnedInstance 读取路径对应的实例，缺省记录保留空目录视图。
+func (s Store) readOwnedInstance(project, instanceID string) (Instance, error) {
+	path := s.Path(project, instanceID)
+	instance, err := readInstance(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Instance{
+			Project:    project,
+			InstanceID: instanceID,
+			Components: []Component{},
+		}, nil
+	}
+	if err != nil {
+		return Instance{}, err
+	}
+	if instance.Project != project || instance.InstanceID != instanceID {
+		return Instance{}, fmt.Errorf("日志目录 %s 的身份与文件路径不符", path)
 	}
 	return instance, nil
 }

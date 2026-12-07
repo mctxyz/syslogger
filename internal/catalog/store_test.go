@@ -616,10 +616,8 @@ func TestCatalogSchemaAndSingleObject(t *testing.T) {
 		t.Fatalf("当前清单格式及尾随空白未正常读取: %+v %v", instances, err)
 	}
 	for name, content := range map[string]string{
-		"unknown-root-field":      `{"project":"p","instance_id":"i","unsupported":true}`,
-		"unknown-component-field": `{"project":"p","instance_id":"i","components":[{"name":"rpc","log_count":10}]}`,
-		"multiple-objects":        string(data) + "{}",
-		"malformed-trailing":      string(data) + "{",
+		"multiple-objects":   string(data) + "{}",
+		"malformed-trailing": string(data) + "{",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(content), FileMode); err != nil {

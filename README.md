@@ -76,7 +76,8 @@ mct-syslogger -p myapp -i main -s now -f
 
 - **身份**：日志和指标共用 `project、instance_id、component`；空实例 ID 使用 `common`，同项目的并行实例应使用不同且跨重启稳定的 ID。
 - **日志交付**：默认异步入队，每组件四组各默认 512 条，独立容量、发送任务和连接，组内 FIFO、组间并发。容量配置按每组解释；关键事件可用八级 `*Sync(ctx, message, fields)` 方法。写入成功仅表示交付本机 socket；默认专用入口失败不会自动转写系统 journal，失败条目不重放。
-- **健康与指标**：状态维护、HTTP 和文件出口默认关闭。开启健康维护使用 `StateEnabled`；组件健康样本还需 `EnableHealthMetrics: true`。业务按组件集中声明 `HealthName` 类型的名称常量，通过无返回值的 `Healthy(name)`、`Degraded(name)`、`Unhealthy(name)` 上报，非法名称拒绝写入并由库独立诊断；健康指标使用 `name` 标签，SDK 自动生成 `name="overall"` 的组件整体。全部健康时整体 Healthy，全部不健康时整体 Unhealthy，其余组合 Degraded。关闭健康导出不影响按组件维护的两个日志 Counter，普通日志不自动改变业务健康结论。类型转换与接入示例见[健康与指标](docs/metrics.md)。
+- **健康与指标**：状态维护、HTTP 和文件出口默认关闭。开启健康维护使用 `StateEnabled`；组件健康样本还需 `EnableHealthMetrics: true`。业务按组件集中声明 `HealthName` 类型的名称常量，通过无返回值的 `Healthy(name)`、`Degraded(name)`、`Unhealthy(name)` 上报，非法名称拒绝写入并由库独立诊断；健康指标使用 `name` 标签，SDK 自动生成 `name="overall"` 的组件整体。全部健康时整体 Healthy，全部不健康时整体 Unhealthy，其余组合 Degraded。关闭健康导出不影响组件日志计数，普通日志不自动改变业务健康结论。类型转换与接入示例见[健康与指标](docs/metrics.md)。
+- **日志累计**：`syslogger_component_logs_total` 默认按组件及八个日志等级维护成功接收量，独立于健康和名称目录开关。累计复用原实例 JSON，每 10 秒保存，成功后发布指标；启动恢复，正常关闭最终保存。数据根目录和共享组由配套 `init` 准备；存储故障只独立诊断，保留旧快照或暂不导出未知基线。见[全时段日志累计](docs/metrics.md#全时段日志累计)。
 - **数量指标**：组件通过 `RegisterGauge(GaugeConfig)` 注册当前数量，由 SDK 统一添加 `syslogger_component_` 前缀和四项身份标签，可声明业务标签；运行时用 `Set` 更新，独立于健康汇总，随 Manager 关闭。见[组件数量指标](docs/metrics.md#组件数量指标)。
 - **名称目录**：`CatalogEnabled` 默认关闭，开启后按实际接收日志建立和更新目录；目录记录不代表进程存活或 journal 当前留存。
 
@@ -86,8 +87,8 @@ mct-syslogger -p myapp -i main -s now -f
 | --- | --- |
 | [SDK 接入](docs/sdk.md) | 身份、注册、SafeNew 配置纠正、Close 生命周期 |
 | [日志发送](docs/logging.md) | 日志格式、协议、队列、失败处理、同步日志 |
-| [名称目录](docs/catalog.md) | 清单结构、权限、每小时接收量、保留和清理 |
-| [健康与指标](docs/metrics.md) | 状态、队满降级、共享 Registry、HTTP 与文件出口 |
+| [名称目录](docs/catalog.md) | 共享实例文件、权限、每小时接收量、保留和清理 |
+| [健康与指标](docs/metrics.md) | 状态、日志累计、数量指标、共享 Registry 与出口 |
 | [主机部署](docs/journal.md) | init、专用 journal、容量、权限和手动清理 |
 | [命令工具](tools/README.md) | 安装、名称发现、查询参数、性能诊断、CI 发布 |
 

@@ -10,7 +10,27 @@ import (
 	"time"
 
 	"github.com/mctxyz/syslogger/internal/hourly"
+	"github.com/mctxyz/syslogger/internal/logging"
 )
+
+// SaveLogTotals 为所属实例保存累计快照，锁内读取并保留最新目录内容。
+// 每个实例文件由唯一进程维护，totals 是该进程恢复基线与接收增量的完整累计。
+func (s Store) SaveLogTotals(project, instanceID string, totals map[string]logging.Totals) error {
+	if err := s.CheckRoot(); err != nil {
+		return err
+	}
+	lock, err := s.lockProject(filepath.Dir(s.Path(project, instanceID)))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	instance, err := s.readOwnedInstance(project, instanceID)
+	if err != nil {
+		return err
+	}
+	instance.LogTotals = totals
+	return s.write(instance)
+}
 
 // Merge 在项目文件锁内将本次成功接收增量加入已有记录，写入成功后调用方消费该增量。
 func (s Store) Merge(delta Instance, now time.Time) error {
@@ -129,7 +149,7 @@ func (s Store) pruneProject(directory string, now time.Time) error {
 			return fmt.Errorf("日志目录 %s 的身份与文件路径不符", path)
 		}
 		active := instance.Active(now.Add(-SyncInterval))
-		if len(active.Components) == 0 {
+		if len(active.Components) == 0 && len(active.LogTotals) == 0 {
 			if err := os.Remove(path); err != nil {
 				return err
 			}

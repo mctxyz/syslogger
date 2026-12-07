@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mctxyz/syslogger/internal/catalog"
 	"github.com/mctxyz/syslogger/internal/record"
 	"github.com/prometheus/common/expfmt"
 )
@@ -83,12 +84,28 @@ func testManager(t *testing.T, cfg Config) *Manager {
 	if err != nil {
 		t.Fatal(err)
 	}
+	isolateLogTotals(t, m)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = m.Close(ctx)
 	})
 	return m
+}
+
+// isolateLogTotals 在首个保存周期前切换到隔离实例文件，测试不写真实数据目录。
+func isolateLogTotals(t testing.TB, m *Manager) {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Chmod(root, catalog.DirectoryMode); err != nil {
+		t.Fatal(err)
+	}
+	m.logTotals.saveMu.Lock()
+	defer m.logTotals.saveMu.Unlock()
+	m.logTotals.store.Root = root
+	if err := m.loadLogTotals(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func testComponent(t *testing.T, m *Manager, name string) *Component {

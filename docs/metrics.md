@@ -36,7 +36,7 @@ runtime.Info("进程已启动", nil)
 
 常量块由业务定义，可放在所属组件的代码文件中，SDK 不预置业务名称。普通 string 变量或显式 string 类型常量需要通过 `syslogger.HealthName(value)` 转换；Go 仍允许直接传入字符串字面量，常量复用是推荐约定，不是编译器对调用方式的强制限制。SDK 不枚举常量，是否参与整体汇总仍取决于实际报告。
 
-该选项只控制导出，注册后固定：全局 `Config.StateEnabled` 控制具名健康记录维护及整体汇总；显式开启导出但状态维护关闭时，只输出整体 Unknown/0。两个日志 Counter 始终按原日志路径维护并参与采集，日志发送、同步日志及名称目录小时接收量不受此选项影响。管理器内置 `syslogger_manager` 的健康指标继续遵守全局状态配置。
+该选项只控制导出，注册后固定：全局 `Config.StateEnabled` 控制具名健康记录维护及整体汇总；显式开启导出但状态维护关闭时，只输出整体 Unknown/0。日志拒收、发送失败和全时段累计均独立维护，日志发送、同步日志及名称目录小时接收量不受此选项影响。管理器内置 `syslogger_manager` 的健康指标继续遵守全局状态配置。
 
 HTTP、文件和外部共享 Registry 使用同一个 Collector，按组件采用相同的导出选择；未启用的组件没有健康样本，而不是输出零值。
 
@@ -88,8 +88,9 @@ manager := syslogger.SafeNew(syslogger.Config{
 | `syslogger_component_timestamp_seconds` | Gauge | 当前有效健康记录的 Unix 整数秒，尚无健康报告时为 0 |
 | `syslogger_component_log_rejected_total` | Counter | 模块接收前拒收的调用累计次数 |
 | `syslogger_component_log_send_failures_total` | Counter | 模块异步及同步发送失败的条目累计数 |
+| `syslogger_component_logs_total` | Counter | 已保存的各等级成功接收累计，跨进程重启延续 |
 
-两项健康指标带 `project、instance_id、component、name` 四个标签，每个业务名称及 overall 各输出一对状态和时间；日志 Counter 保持 `project、instance_id、component` 三个标签，汇总四组及同步调用，每组件各输出一次。业务组件显式开启 `EnableHealthMetrics` 后输出健康指标，内置管理器在开启状态维护时输出整体状态和时间。两个 Counter 从 0 累计，健康恢复不清零，管理器重建后归零；关闭期限到达时尚未尝试的积压通过 Close 错误反馈。
+两项健康指标带 `project、instance_id、component、name` 四个标签，每个业务名称及 overall 各输出一对状态和时间。拒收与发送失败 Counter 使用 `project、instance_id、component` 三个标签，汇总四组及同步调用，每组件各输出一次；这两项从 0 累计，健康恢复不清零，管理器重建后归零。全时段累计使用 `project、instance_id、component、level` 四个标签。业务组件显式开启 `EnableHealthMetrics` 后输出健康指标，内置管理器在开启状态维护时输出整体状态和时间。关闭期限到达时尚未尝试的积压通过 Close 错误反馈。
 
 ```text
 syslogger_component_state{component="rpc",instance_id="api",name="connection",project="demo"} 1
@@ -103,6 +104,42 @@ syslogger_component_state{component="rpc",instance_id="api",name="overall",proje
 # HELP syslogger_component_state 具名业务及组件整体的健康状态：0=Unknown（尚无健康报告），1=Healthy（正常），2=Degraded（部分能力受损），3=Unhealthy（无法正常履行职责）。
 # TYPE syslogger_component_state gauge
 ```
+
+## 全时段日志累计
+
+`syslogger_component_logs_total` 内置默认维护，统计粒度为组件，`level` 固定为 `emergency、alert、critical、error、warning、notice、info、debug`。每个已注册组件在恢复可信基线后导出八个等级的累计值，尚无接收量的等级为零。健康维护、健康导出和 `CatalogEnabled` 均不控制这项维护；HTTP、文件及外部共享 Registry 使用同一个已保存快照，出口本身仍按原配置启用。
+
+```text
+syslogger_component_logs_total{component="rpc",instance_id="main",level="error",project="demo"} 123
+```
+
+计数发生在成功接收边界：异步成功入队、同步通过接收检查时各加一；后续发送失败或关闭放弃不回减。编码、上下文、队满和关闭等接收前拒绝继续由拒收 Counter 表达。初始化纠正日志按实际接收量归入 `component="syslogger_manager"`；存在该组件历史累计时，合法配置重启后仍导出其累计，独立于健康维护和当次是否产生纠正日志。普通日志计数不自动改变业务健康。
+
+累计使用本机原实例 JSON 的 `log_totals` 字段，按组件归属保存；`New` 和 `SafeNew` 恢复历史基线，后台每 10 秒保存后发布快照，没有新增量时不重复写盘。日志调用和指标采集只访问内存；保存等待不会阻塞对旧快照的指标读取。正常关闭在指标文件最终快照之前完成一次最终保存。
+
+部署时用配套 `mct-syslogger init` 准备 `/var/lib/mct-syslogger` 及共享组权限。目录不可用、历史文件损坏或保存失败时，累计独立诊断，不影响原日志、健康状态和 API 返回契约；已有快照保持原值，没有可信基线时暂不输出累计样本。持续故障期间按 10 秒周期重试并报告诊断，资源恢复后继续处理内存增量。保存失败不因 `Close()` 返回 nil 而视为保存成功。
+
+数量从首次建立累计记录开始，跨重启复用同一主机、项目、实例及组件身份。每个实例文件由唯一进程负责，目录条目过期后累计仍保留。旧文件缺少累计字段时从零接入。异常退出可能丢失尚未保存的增量；10 秒是默认周期，持续故障时不是误差上限。`.prom` 刷新及 Prometheus 抓取还会增加可见延迟。
+
+当前项目下仍在采集的实例可直接汇总累计：
+
+```promql
+sum by (project, component, level) (syslogger_component_logs_total)
+```
+
+最近一天的新增数量及最近五分钟的错误日志速率：
+
+```promql
+sum by (project, component, level) (
+  increase(syslogger_component_logs_total[24h])
+)
+
+sum by (project, component) (
+  rate(syslogger_component_logs_total{level="error"}[5m])
+)
+```
+
+区间函数按采样边界外推，结果允许近似或小数。当前值汇总只包含仍被采集的实例，已下线实例的区间查询受 Prometheus 历史保留期限制。累计表示接收的日志条数，业务重试和最终失败应按各自业务事件另行计数。
 
 ## 组件数量指标
 
@@ -135,7 +172,7 @@ syslogger_component_queue_length{component="worker",instance_id="main",name="pen
 - 同一个 Metric 下可注册不同 Name，同一个 Name 也可用于不同 Metric；Name 保留合法 UTF-8 原文且须包含非空白内容。健康中的 `overall` 保留规则仅作用于健康 API，数量对象可自行使用该名称。
 - 同一完整指标名必须采用相同类型、Help 和标签名集合；不同量使用不同 Metric，同量的不同逻辑对象和分类用标签表达。注册冲突返回错误，既有值保持原样，调用方应检查错误。
 - 自定义标签可选，名称注册后固定，更新时必须提供完整且一致的键集合；`project`、`instance_id`、`component`、`name` 及 `__` 开头标签保留。标签值应为数量可控的业务分类，避免请求 ID、订单号等无界值。
-- 四个内置健康及日志指标名保留给 SDK。跨类型的外部注册冲突可能由官方 Registry 在采集时才发现，无论外部指标先注册还是后注册；SDK 不通过提前采集来预检，采集失败沿用 HTTP、文件的既有错误处理。
+- 内置健康及日志指标名保留给 SDK。跨类型的外部注册冲突可能由官方 Registry 在采集时才发现，无论外部指标先注册还是后注册；SDK 不通过提前采集来预检，采集失败沿用 HTTP、文件的既有错误处理。
 
 ### 更新与生命周期
 

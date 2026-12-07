@@ -63,8 +63,7 @@ func TestComponentHealthMetricsOptIn(t *testing.T) {
 				cfg.Registry = prometheus.NewPedanticRegistry()
 				var m *Manager
 				if constructor == "SafeNew" {
-					m = SafeNew(cfg)
-					t.Cleanup(func() { _ = m.Close(context.Background()) })
+					m = testSafeManager(t, cfg)
 				} else {
 					m = testManager(t, cfg)
 				}
@@ -213,7 +212,10 @@ func TestAllComponentHealthMetricsDisabled(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, family := range families {
-			if !stateEnabled && family.GetName() != "syslogger_component_log_rejected_total" && family.GetName() != "syslogger_component_log_send_failures_total" {
+			if !stateEnabled &&
+				family.GetName() != "syslogger_component_log_rejected_total" &&
+				family.GetName() != "syslogger_component_log_send_failures_total" &&
+				family.GetName() != "syslogger_component_logs_total" {
 				t.Fatalf("导出了未启用的指标族: %s", family.GetName())
 			}
 		}

@@ -66,6 +66,11 @@ func (m *Manager) finish(ctx context.Context, components []*Component) {
 			log.Printf("syslogger: 初始化诊断日志收尾未完成: %v", err)
 		}
 	}
+	if m.logTotals.done != nil {
+		// 关闭接收后的最终累计先保存，再由指标文件写入该次成功快照。
+		close(m.logTotals.stop)
+		<-m.logTotals.done
+	}
 	if m.filePhase == outletRunning {
 		<-m.fileDone
 		// 周期写入和发送任务均已结束，最终快照最后可见。

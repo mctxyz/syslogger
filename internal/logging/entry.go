@@ -27,6 +27,11 @@ const (
 
 var levelNames = [...]string{"emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"}
 
+// String 返回原生 severity 对应的等级名称。
+func (level Level) String() string {
+	return levelNames[level]
+}
+
 // Entry 独立持有本次编码正文，供队列和同步发送按指针交付。
 type Entry struct {
 	Severity Level

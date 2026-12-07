@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mctxyz/syslogger/internal/hourly"
+	"github.com/mctxyz/syslogger/internal/logging"
 )
 
 // Root 是 SDK 和日志工具共同使用的固定目录，与进程 TMPDIR 无关。
@@ -40,13 +41,15 @@ type Component struct {
 	LogCounts hourly.Window `json:"log_counts"`
 }
 
-// Instance 保存实例的历史日志名称；每个组件维护独立活动时间和三小时接收量。
+// Instance 保存实例目录及按组件归属的全时段日志累计。
 type Instance struct {
 	Project             string      `json:"project"`
 	InstanceID          string      `json:"instance_id"`
 	InstanceDescription string      `json:"instance_description"`
 	CreatedAt           time.Time   `json:"created_at"`
 	Components          []Component `json:"components"`
+	// LogTotals 持续保留各组件八等级累计，生命周期独立于目录条目。
+	LogTotals map[string]logging.Totals `json:"log_totals,omitempty"`
 }
 
 // Active 按最后一次成功接收时间保留一年内的组件，展示使用当前时间，物理清理额外保留同步窗口。

@@ -17,6 +17,7 @@ import (
 
 	"github.com/mctxyz/syslogger/internal/catalog"
 	"github.com/mctxyz/syslogger/internal/hourly"
+	"github.com/mctxyz/syslogger/internal/logging"
 	"github.com/rivo/uniseg"
 )
 
@@ -42,6 +43,42 @@ func catalogCountValue(component catalog.Component) uint64 {
 		count += bucket.Count
 	}
 	return count
+}
+
+func TestCatalogViewWithFullPeriodTotals(t *testing.T) {
+	store := catalog.Store{Root: preparedCatalogRoot(t)}
+	at := time.Now().UTC()
+	if err := store.Merge(catalog.Instance{
+		Project: "p", InstanceID: "active",
+		Components: []catalog.Component{{
+			Name: "rpc", CreatedAt: at, LastActiveAt: at, LogCounts: catalogCounts(at, 3),
+		}},
+	}, at); err != nil {
+		t.Fatal(err)
+	}
+	for _, instanceID := range []string{"active", "totals-only"} {
+		if err := store.SaveLogTotals("p", instanceID, map[string]logging.Totals{"rpc": {Error: 100}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var output bytes.Buffer
+	if err := showCatalog(store, testOptions(t, "--list", "--json"), &output); err != nil {
+		t.Fatal(err)
+	}
+	var instances []catalog.Instance
+	if err := json.Unmarshal(output.Bytes(), &instances); err != nil {
+		t.Fatal(err)
+	}
+	if len(instances) != 1 || instances[0].InstanceID != "active" || instances[0].LogTotals != nil {
+		t.Fatalf("目录输出包含累计视图: %s", output.String())
+	}
+	if len(instances[0].Components) != 1 || catalogCountValue(instances[0].Components[0]) != 3 {
+		t.Fatalf("目录小时数量发生改变: %+v", instances)
+	}
+	saved, err := store.LoadLogTotals("p", "active")
+	if err != nil || saved["rpc"].Error != 100 {
+		t.Fatalf("目录查询改变了累计文件: %v %v", saved, err)
+	}
 }
 
 func TestCatalogOptions(t *testing.T) {

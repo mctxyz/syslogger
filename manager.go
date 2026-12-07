@@ -38,6 +38,7 @@ type Manager struct {
 	catalogWake          chan struct{}
 	catalogStop          chan struct{}
 	catalogDone          chan struct{}
+	logTotals            logTotalsState
 	registry             *prometheus.Registry
 	metricDescs          [len(metricDefinitions)]*prometheus.Desc
 	frozen               bool
@@ -56,7 +57,7 @@ type Manager struct {
 	finalErr  error
 }
 
-// New 校验配置并注册内置 Collector，启用名称目录时建立后台维护任务。
+// New 校验配置并注册内置 Collector，启动日志累计保存及可选的名称目录维护。
 // 日志交付及指标出口的文件和 socket I/O 由各自的实际出口执行。
 func New(cfg Config) (*Manager, error) {
 	cfg, err := cfg.normalized()
@@ -67,6 +68,7 @@ func New(cfg Config) (*Manager, error) {
 	if err := m.registry.Register(m); err != nil {
 		return nil, fmt.Errorf("syslogger: 注册内置指标: %w", err)
 	}
+	m.startLogTotals()
 	m.startCatalog()
 	return m, nil
 }
@@ -81,6 +83,7 @@ func newManager(cfg Config) *Manager {
 		},
 		components: make(map[string]*Component),
 		done:       make(chan struct{}),
+		logTotals:  logTotalsState{store: catalog.Store{Root: catalog.Root}},
 	}
 	if cfg.StateEnabled {
 		m.diagnostic = diagnostic.New(time.Now())
@@ -103,6 +106,8 @@ func newManager(cfg Config) *Manager {
 		variableLabels := []string{"component"}
 		if index < 2 {
 			variableLabels = append(variableLabels, "name")
+		} else if index == logTotalsMetricIndex {
+			variableLabels = append(variableLabels, "level")
 		}
 		m.metricDescs[index] = prometheus.NewDesc(
 			definition.name,

@@ -35,6 +35,7 @@ func BenchmarkLogDelivery(b *testing.B) {
 						if err != nil {
 							b.Fatal(err)
 						}
+						isolateLogTotals(b, manager)
 						defer manager.Close(context.Background())
 						components := make([]*Component, modules)
 						for i := range components {

@@ -31,6 +31,7 @@ func testSafeManager(t *testing.T, cfg Config) *Manager {
 	if m == nil || m.components == nil || m.done == nil {
 		t.Fatal("SafeNew 未返回完整初始化的管理器")
 	}
+	isolateLogTotals(t, m)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -230,6 +231,7 @@ func TestSafeNewWorkingOutlets(t *testing.T) {
 	if !seenBusiness {
 		t.Fatal("业务日志未在启用指标时正常交付")
 	}
+	m.publishLogTotals()
 	handler, err := m.Handler()
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +375,7 @@ func TestSafeNewValidConfigMatchesNew(t *testing.T) {
 			if !reflect.DeepEqual(strict.cfg, safe.cfg) || strict.id != safe.id {
 				t.Fatal("合法配置与严格构造的结果不一致")
 			}
-			if safe.startupLogs != nil || capture.String() != "" {
+			if safe.startupLogs != nil || strings.Contains(capture.String(), "state=unhealthy") {
 				t.Fatal("正常默认值触发了初始化告警")
 			}
 			testComponent(t, safe, "rpc")

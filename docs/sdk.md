@@ -44,6 +44,8 @@ rpc.Unhealthy(rpcConnection)
 
 同一项目的并行实例应显式提供不同 ID，跨重启复用。多个实例使用 common 会共享逻辑身份；各实例的指标文件路径由接入方分别配置。
 
+各组件的八等级全时段日志累计内置默认维护，复用 `/var/lib/mct-syslogger` 下的原实例文件，每个文件由唯一进程负责。`New`、`SafeNew` 恢复历史累计，后台每 10 秒保存后发布；即使 `CatalogEnabled` 和健康维护关闭，累计仍独立运行。根目录和共享组由配套 `mct-syslogger init` 准备；累计存储故障独立诊断，原日志和 API 返回契约保持不变，见[全时段日志累计](metrics.md#全时段日志累计)。
+
 每组件拥有 debug、info/notice、warning、error 及以上四组独立队列、发送任务和连接，组间并发，组内 FIFO。`DefaultQueueCapacity` 和组件 `QueueCapacity` 的单位均为每组容量，默认各 512 条，每组件共 2048 个缓冲槽位；容量范围、覆盖及迁移说明见[日志队列](logging.md#队列与发送失败)。Linux 默认发送到对应四个专用 journal 空间；主机的独立留存容量由 `mct-syslogger init` 管理，见[部署说明](journal.md)。
 
 ## 容错初始化
@@ -84,7 +86,7 @@ manager := syslogger.SafeNew(syslogger.Config{
 
 ## 关闭
 
-首次 `Close(ctx)` 建立统一接收截止，四组并行排空，并以该上下文限制全部组及已接收的同步发送；到期取消各组及同步连接、释放积压记录并反馈未完成交付。只关闭库拥有的 HTTP 服务器，外部服务持有的 syslogger Handler 随后返回 503。已成功启动的文件出口串行写入最终快照并保留文件，未启动的出口保持原状态。通过组件注册的数量 Gauge 同时停止接收，收尾等待在途注册及必要回滚完成，最终快照之后注销这些 Gauge 及自身 Collector；直接注册的业务 Collector 和外部 promhttp 服务继续由调用方管理。重复 Close 复用收尾结果，后续 ctx 只限制本次等待。Collector 采集、文件系统和独立错误输出的底层 I/O 不承诺硬实时可取消。
+首次 `Close(ctx)` 建立统一接收截止，四组并行排空，并以该上下文限制全部组及已接收的同步发送；到期取消各组及同步连接、释放积压记录并反馈未完成交付。只关闭库拥有的 HTTP 服务器，外部服务持有的 syslogger Handler 随后返回 503。日志收尾后，累计后台完成最终保存，再由已启动的文件出口串行写入最终指标快照并保留文件；未启动的出口保持原状态。累计保存失败独立诊断，最终指标使用最后成功快照。通过组件注册的数量 Gauge 同时停止接收，收尾等待在途注册及必要回滚完成，最终快照之后注销这些 Gauge 及自身 Collector；直接注册的业务 Collector 和外部 promhttp 服务继续由调用方管理。重复 Close 复用收尾结果，后续 ctx 只限制本次等待。Collector 采集、文件系统和独立错误输出的底层 I/O 不承诺硬实时可取消。
 
 退出由业务显式调用；`os.Exit` 不执行 defer，需要完整收尾时，应在退出前使用新的有效上下文调用 `manager.Close`。同步日志只交付本条记录，退出前关键事件的用法见[同步日志](logging.md#同步日志)。
 

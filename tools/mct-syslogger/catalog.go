@@ -51,6 +51,8 @@ func showCatalog(store catalog.Store, opts options, output io.Writer) error {
 		for index := range instance.Components {
 			instance.Components[index].LogCounts = instance.Components[index].LogCounts.Recent(now)
 		}
+		// 名称列表输出目录视图，累计数量通过组件指标导出。
+		instance.LogTotals = nil
 		selected = append(selected, instance)
 	}
 	if opts.asJSON {

@@ -71,8 +71,8 @@ func TestEightSynchronousLevels(t *testing.T) {
 }
 
 func TestSynchronousLogErrors(t *testing.T) {
-	capture := captureLogs(t)
 	m := testManager(t, testConfig(t))
+	capture := captureLogs(t)
 	c := testComponent(t, m, "rpc")
 	if err := c.InfoSync(nil, "nil context", nil); err == nil {
 		t.Fatal("nil 上下文没有被拒绝")

@@ -33,6 +33,8 @@ type Queue struct {
 	identity    string
 	rejected    atomic.Uint64
 	failed      atomic.Uint64
+	// totals 在接收边界累计，独立于可选的三小时活动窗口。
+	totals Totals
 	// 小时增量和活动时间由现有队列锁保护，磁盘维护只接收首次活动通知。
 	logCounts     hourly.Window
 	activityWake  chan<- struct{}
@@ -87,6 +89,7 @@ func (q *Queue) Enqueue(entry *Entry) error {
 	q.pending.Add(1)
 	select {
 	case q.groups[journalwire.GroupForSeverity(uint8(entry.Severity))].entries <- entry:
+		q.totals.increment(entry.Severity)
 		q.recordActivity()
 		return nil
 	default:

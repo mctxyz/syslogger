@@ -40,6 +40,7 @@ func metricFixture(t *testing.T) *Manager {
 		_, failed := rpc.logs.Counts()
 		return failed == 1
 	})
+	m.publishLogTotals()
 	return m
 }
 
@@ -49,7 +50,7 @@ func TestNativeCollectorContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(families) != 4 {
+	if len(families) != 5 {
 		t.Fatalf("内置指标族数量不符: %d", len(families))
 	}
 	seen := make(map[string]bool)
@@ -60,13 +61,13 @@ func TestNativeCollectorContract(t *testing.T) {
 				labels[label.GetName()] = label.GetValue()
 			}
 			wantLabels := 4
-			if metric.Counter != nil {
+			if metric.Counter != nil && family.GetName() != "syslogger_component_logs_total" {
 				wantLabels = 3
 			}
 			if len(labels) != wantLabels || labels["project"] != m.cfg.Project || labels["instance_id"] != m.cfg.InstanceID {
 				t.Fatalf("内置身份标签不符: %v", labels)
 			}
-			key := family.GetName() + ":" + labels["component"] + ":" + labels["name"]
+			key := family.GetName() + ":" + labels["component"] + ":" + labels["name"] + ":" + labels["level"]
 			if seen[key] {
 				t.Fatalf("重复指标样本: %s", key)
 			}
@@ -80,7 +81,7 @@ func TestNativeCollectorContract(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 12 {
+	if len(seen) != 28 {
 		t.Fatalf("内置指标样本数量不符: %d", len(seen))
 	}
 	data, err := m.metricsBytes()
@@ -109,6 +110,17 @@ func TestNativeCollectorContract(t *testing.T) {
 	}
 	labels["component"] = "a"
 	for index, definition := range metricDefinitions {
+		if index == logTotalsMetricIndex {
+			delete(labels, "name")
+			for _, level := range []string{"emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"} {
+				labels["level"] = level
+				if !hasMetricSample(t, string(data), definition.name, labels, 0) {
+					t.Fatalf("初始组件等级 %s 累计不符", level)
+				}
+			}
+			delete(labels, "level")
+			continue
+		}
 		if index < 2 {
 			labels["name"] = string(overallHealthName)
 		} else {
@@ -325,12 +337,12 @@ func (c *callbackCollector) Collect(ch chan<- prometheus.Metric) {
 }
 
 func TestGatherFailurePreservesFileAndReportsHTTP(t *testing.T) {
-	capture := captureLogs(t)
 	cfg := testConfig(t)
 	cfg.HTTP.Enabled = true
 	cfg.File.Enabled = true
 	cfg.File.FlushInterval = 5 * time.Millisecond
 	m := testManager(t, cfg)
+	capture := captureLogs(t)
 	component := testComponent(t, m, "rpc")
 	component.Healthy("service")
 	var failing atomic.Bool
@@ -356,11 +368,10 @@ func TestGatherFailurePreservesFileAndReportsHTTP(t *testing.T) {
 	}
 	before := readSnapshot(t, cfg.File.OutputPath)
 	failing.Store(true)
-	select {
-	case <-capture.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("周期采集失败未通过标准日志诊断")
-	}
+	waitUntil(t, func() bool {
+		text := capture.String()
+		return strings.Contains(text, "指标采集或编码失败") && strings.Contains(text, collectErr.Error())
+	})
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if response.Code != http.StatusInternalServerError {
