@@ -596,7 +596,7 @@ func TestHourlyMergeWithStaleCallerTime(t *testing.T) {
 	}
 }
 
-func TestCatalogSchemaAndSingleObject(t *testing.T) {
+func TestCatalogJSONDecoding(t *testing.T) {
 	store := Store{Root: preparedRoot(t)}
 	now := time.Now().UTC()
 	delta := activeFixture(Instance{Project: "p", InstanceID: "i", Components: []Component{{Name: "rpc"}}}, now)
@@ -608,12 +608,22 @@ func TestCatalogSchemaAndSingleObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, append(data, []byte(" \t\r\n")...), FileMode); err != nil {
-		t.Fatal(err)
-	}
-	instances, err := store.Read()
-	if err != nil || len(instances) != 1 || len(instances[0].Components) != 1 {
-		t.Fatalf("当前清单格式及尾随空白未正常读取: %+v %v", instances, err)
+	for name, content := range map[string]string{
+		"whitespace":      string(data) + " \t\r\n",
+		"extended-fields": `{"project":"p","instance_id":"i","extra":{"value":true},"components":[{"name":"rpc","extra":"ok"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(content), FileMode); err != nil {
+				t.Fatal(err)
+			}
+			instances, err := store.Read()
+			if err != nil || len(instances) != 1 || len(instances[0].Components) != 1 {
+				t.Fatalf("JSON 清单未正常读取: %+v %v", instances, err)
+			}
+			if instances[0].Project != "p" || instances[0].InstanceID != "i" || instances[0].Components[0].Name != "rpc" {
+				t.Fatalf("JSON 清单身份不符: %+v", instances)
+			}
+		})
 	}
 	for name, content := range map[string]string{
 		"multiple-objects":   string(data) + "{}",
@@ -624,13 +634,13 @@ func TestCatalogSchemaAndSingleObject(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := store.Read(); err == nil {
-				t.Fatal("读取时接受了不符合当前结构的清单")
+				t.Fatal("读取时接受了无效 JSON")
 			}
 			if err := store.Merge(delta, now); err == nil {
-				t.Fatal("合并时转换了不符合当前结构的清单")
+				t.Fatal("合并时接受了无效 JSON")
 			}
 			if err := store.Prune(now); err == nil {
-				t.Fatal("清理时接受了不符合当前结构的清单")
+				t.Fatal("清理时接受了无效 JSON")
 			}
 			after, err := os.ReadFile(path)
 			if err != nil || string(after) != content {

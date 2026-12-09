@@ -1,11 +1,9 @@
 package catalog
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -97,15 +95,7 @@ func readInstance(path string) (Instance, error) {
 		return Instance{}, err
 	}
 	var instance Instance
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if err := decoder.Decode(&instance); err != nil {
-		return Instance{}, fmt.Errorf("读取日志目录 %s: %w", path, err)
-	}
-	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			err = fmt.Errorf("必须仅包含一个 JSON 对象")
-		}
+	if err := json.Unmarshal(data, &instance); err != nil {
 		return Instance{}, fmt.Errorf("读取日志目录 %s: %w", path, err)
 	}
 	if instance.Project == "" || instance.InstanceID == "" {
